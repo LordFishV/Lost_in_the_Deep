@@ -63,7 +63,12 @@ public class PlayerCharacter : MonoBehaviour
     private bool _requestedClick;
     private bool _requestedInteract;
 
+    [Tooltip("How close (degrees) the character must be to facing the target before interacting")]
+    [SerializeField] private float _faceThreshold = 8f;
+
     public Transform CameraAnchor => _cameraAnchor;
+    public bool IsFollowingClickPath => _moveSource == MoveSource.Click;
+
 
     private void Reset()
     {
@@ -210,17 +215,57 @@ public class PlayerCharacter : MonoBehaviour
         }
     }
 
-    public void UpdateBody()
+    public bool IsFacing(Vector3 worldPoint)
     {
-        Vector3 flatVelocity = new Vector3(_velocity.x, 0f, _velocity.z);
-        if (flatVelocity.sqrMagnitude < 0.0001f) return; // Blocked by an object
+        Vector3 toTarget = worldPoint - transform.position;
+        toTarget.y = 0f;
+        if (toTarget.sqrMagnitude < 0.0001f) return true;   // standing on it, nothing to face
 
-        float targetYRotation = Mathf.Atan2(flatVelocity.x, flatVelocity.z) * Mathf.Rad2Deg;
+        float targetAngle = Mathf.Atan2(toTarget.x, toTarget.z) * Mathf.Rad2Deg;
+        return Mathf.Abs(Mathf.DeltaAngle(transform.eulerAngles.y, targetAngle)) <= _faceThreshold;
+    }
+
+    public void UpdateBody(Transform lookTarget)
+    {
+        float targetYRotation;
+
+        if (lookTarget != null)
+        {
+            // Interacting: face the item
+            Vector3 toTarget = lookTarget.position - transform.position;
+            toTarget.y = 0f;
+            if (toTarget.sqrMagnitude < 0.0001f) return;
+
+            targetYRotation = Mathf.Atan2(toTarget.x, toTarget.z) * Mathf.Rad2Deg;
+        }
+        else
+        {
+            // Normal movement: face the direction of travel
+            Vector3 flatVelocity = new Vector3(_velocity.x, 0f, _velocity.z);
+            if (flatVelocity.sqrMagnitude < 0.0001f) return;   // Blocked by an object
+
+            targetYRotation = Mathf.Atan2(flatVelocity.x, flatVelocity.z) * Mathf.Rad2Deg;
+        }
+
         float smoothYRotation = Mathf.SmoothDampAngle(transform.eulerAngles.y, targetYRotation, ref _turnSmoothVelocity, _turnSmoothTime);
         transform.rotation = Quaternion.Euler(0f, smoothYRotation, 0f);
     }
 
     // ------------------------------------------------------------- Pathing
+
+    public bool MoveTo(Vector3 worldPoint)
+    {
+        if (!TrySetPath(worldPoint)) return false;
+        _moveSource = MoveSource.Click;
+        _stuckTimer = 0f;
+        return true;
+    }
+
+    public void StopMoving()
+    {
+        if (_moveSource == MoveSource.Click)
+            _moveSource = MoveSource.None;
+    }
 
     private bool TrySetPath(Vector3 worldPositionTarget)
     {
@@ -234,6 +279,12 @@ public class PlayerCharacter : MonoBehaviour
             return false;
         if (_path.status == NavMeshPathStatus.PathInvalid || _path.corners.Length < 2)
             return false;
+
+        Debug.Log($"Path ok | status: {_path.status} | corners: {_path.corners.Length} | " +
+        $"start: {startHit.position} | target snapped to: {targetHit.position} (asked for {worldPositionTarget})");
+
+        for (int i = 0; i < _path.corners.Length - 1; i++)
+            Debug.DrawLine(_path.corners[i], _path.corners[i + 1], Color.green, 3f);
 
         _corners = _path.corners;
         _cornerIndex = 1; // corner 0 is where we're standing
